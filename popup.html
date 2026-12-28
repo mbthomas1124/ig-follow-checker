@@ -2,45 +2,37 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Follow Checker</title>
   <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
 </head>
 <body>
-  <header class="header">
-    <img src="icons/icon48.png" alt="" width="32" height="32">
+  <header>
+    <img src="icon.png" alt="" width="32" height="32">
     <div>
       <h1>Follow Checker</h1>
-      <p class="subtitle">See who doesn't follow you back</p>
+      <p>See who doesn't follow you back</p>
     </div>
   </header>
 
-  <button id="scan" type="button" class="primary">Compare followers &amp; following</button>
-
-  <div id="progress" class="progress" hidden><div class="bar"></div></div>
-  <p id="status" class="status">Open instagram.com while logged in, then click Compare.</p>
-  <p id="notes" class="notes" hidden></p>
+  <button id="scan">Compare followers &amp; following</button>
+  <progress id="progress" aria-label="Loading accounts" hidden></progress>
+  <p id="status"></p>
 
   <main id="results" hidden>
-    <div class="search">
-      <input id="filter" type="search" placeholder="Filter by username" autocomplete="off">
-    </div>
+    <input id="filter" type="search" placeholder="Filter by username" aria-label="Filter by username" autocomplete="off">
 
-    <section class="card">
-      <h2>You follow them, they don't follow back <span class="count" id="count-notback"></span></h2>
-      <ul id="list-notback" class="accounts"></ul>
+    <section id="not-following-back">
+      <h2>You follow them, they don't follow back <span class="count"></span></h2>
+      <ul></ul>
     </section>
 
-    <section class="card">
-      <h2>They follow you, you don't follow back <span class="count" id="count-fans"></span></h2>
-      <ul id="list-fans" class="accounts"></ul>
+    <section id="not-followed-back">
+      <h2>They follow you, you don't follow back <span class="count"></span></h2>
+      <ul></ul>
     </section>
   </main>
 
-  <footer class="footer">
-    Runs only in your browser. Read-only: nothing is unfollowed or sent anywhere.
-  </footer>
-
-  <script src="popup.js"></script>
+  <footer>Runs only in your browser. Read-only: nothing is unfollowed or sent anywhere.</footer>
 </body>
 </html>
