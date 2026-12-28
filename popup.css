@@ -109,6 +109,12 @@ h2 {
   white-space: nowrap;
 }
 
+#warning {
+  margin: 6px 0 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+
 ul {
   max-height: 210px;
   margin: 0;
