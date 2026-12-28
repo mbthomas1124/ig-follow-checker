@@ -1,6 +1,7 @@
 const INSTAGRAM_URL = "https://www.instagram.com/";
 const ACCOUNTS_PER_PAGE = 200;
 const ACCOUNTS_PER_CHECK = 30;
+const PAUSE_BETWEEN_REQUESTS_MS = 600;
 const RATE_LIMIT_WAITS_SECONDS = [30, 60, 120];
 
 let scanning = false;
@@ -21,21 +22,15 @@ async function openInstagram() {
 
 async function scan(tabId) {
   scanning = true;
-  const controller = new AbortController();
   const progress = { status: "running", following: 0, followers: 0, retrySeconds: 0 };
-  const updateProgress = (changes) => {
-    controller.signal.throwIfAborted();
-    return saveScan(Object.assign(progress, changes));
-  };
-  const request = createRequester(tabId, updateProgress);
+  const updateProgress = (changes) => saveScan(Object.assign(progress, changes));
+  const request = (path, form = null) => requestWithRetries(tabId, path, form, updateProgress);
 
   try {
     await updateProgress({});
     const totals = await loadProfileTotals(request);
-    const [following, followers] = await Promise.all([
-      loadCompleteList("following", totals.following, request, updateProgress),
-      loadCompleteList("followers", totals.followers, request, updateProgress),
-    ]);
+    const following = await loadCompleteList("following", totals.following, request, updateProgress);
+    const followers = await loadCompleteList("followers", totals.followers, request, updateProgress);
     await addFollowedAccountsMissingFromList(following, followers, request);
     await saveScan({
       status: "done",
@@ -49,7 +44,6 @@ async function scan(tabId) {
       finishedAt: Date.now(),
     });
   } catch (error) {
-    controller.abort();
     await saveScan({ status: "error", message: error.message });
   } finally {
     scanning = false;
@@ -115,33 +109,30 @@ async function addFollowedAccountsMissingFromList(following, followers, request)
   }
 }
 
-function createRequester(tabId, updateProgress) {
-  let rateLimitPause;
-
-  return async function request(path, form = null) {
-    for (const waitSeconds of [...RATE_LIMIT_WAITS_SECONDS, null]) {
-      await rateLimitPause;
-      const { status, body, error } = await requestFromTab(tabId, path, form);
-      if (error) throw new Error(error);
-      if (status === 200) return body;
-      if (status !== 429) {
-        throw new Error(`Instagram refused ${path.split("?")[0]}: ${body.message ?? status}`);
-      }
-      if (waitSeconds) {
-        rateLimitPause ??= countDown(waitSeconds, updateProgress).finally(() => {
-          rateLimitPause = undefined;
-        });
-      }
+async function requestWithRetries(tabId, path, form, updateProgress) {
+  for (const waitSeconds of [...RATE_LIMIT_WAITS_SECONDS, null]) {
+    await sleep(PAUSE_BETWEEN_REQUESTS_MS);
+    const { status, body, error } = await requestFromTab(tabId, path, form);
+    if (error) throw new Error(error);
+    if (status === 200) return body;
+    if (status !== 429) {
+      throw new Error(`Instagram refused ${path.split("?")[0]}: ${body.message ?? status}`);
     }
-    throw new Error("Instagram is limiting requests. Wait a few hours, then try again.");
-  };
+    if (waitSeconds) await countDown(waitSeconds, updateProgress);
+  }
+  throw new Error("Instagram is limiting requests. Wait a few hours, then try again.");
 }
 
 async function countDown(seconds, updateProgress) {
-  for (let retrySeconds = seconds; retrySeconds >= 0; retrySeconds--) {
+  for (let retrySeconds = seconds; retrySeconds > 0; retrySeconds--) {
     await updateProgress({ retrySeconds });
-    if (retrySeconds) await new Promise((resolve) => setTimeout(resolve, 1000));
+    await sleep(1000);
   }
+  await updateProgress({ retrySeconds: 0 });
+}
+
+function sleep(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
 async function requestFromTab(tabId, path, form) {
