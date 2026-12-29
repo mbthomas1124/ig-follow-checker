@@ -1,6 +1,5 @@
 const INSTAGRAM_URL = "https://www.instagram.com/";
 const ACCOUNTS_PER_PAGE = 200;
-const ACCOUNTS_PER_CHECK = 30;
 const PAUSE_BETWEEN_REQUESTS_MS = 600;
 const RATE_LIMIT_WAITS_SECONDS = [30, 60, 120];
 
@@ -24,21 +23,19 @@ async function scan(tabId) {
   scanning = true;
   const progress = { status: "running", following: 0, followers: 0, retrySeconds: 0 };
   const updateProgress = (changes) => saveScan(Object.assign(progress, changes));
-  const request = (path, form = null) => requestWithRetries(tabId, path, form, updateProgress);
+  const request = (path) => requestWithRetries(tabId, path, updateProgress);
 
   try {
     await updateProgress({});
-    const totals = await loadProfileTotals(request);
-    const following = await loadCompleteList("following", totals.following, request, updateProgress);
-    const followers = await loadCompleteList("followers", totals.followers, request, updateProgress);
-    await addFollowedAccountsMissingFromList(following, followers, request);
+    const following = new Map();
+    await addEveryPage(following, "following", { order: "date_followed_latest" }, request, updateProgress);
+    await loadUntilNothingNew(following, "following", request, updateProgress);
+    const followers = new Map();
+    await loadUntilNothingNew(followers, "followers", request, updateProgress);
     await saveScan({
       status: "done",
       following: following.size,
       followers: followers.size,
-      unlisted:
-        Math.max(0, totals.following - following.size) +
-        Math.max(0, totals.followers - followers.size),
       notFollowingBack: usernamesOnlyIn(following, followers),
       notFollowedBack: usernamesOnlyIn(followers, following),
       finishedAt: Date.now(),
@@ -61,58 +58,41 @@ function usernamesOnlyIn(accounts, otherAccounts) {
     .sort();
 }
 
-async function loadProfileTotals(request) {
-  const { user } = await request("users/{ownId}/info/");
-  if (!Number.isInteger(user?.following_count) || !Number.isInteger(user?.follower_count)) {
-    throw new Error("Instagram did not send your follower totals, so accuracy cannot be checked.");
-  }
-  return { following: user.following_count, followers: user.follower_count };
-}
-
-async function loadCompleteList(listName, total, request, updateProgress) {
-  const accounts = new Map();
-  let sizeBeforePass;
+async function loadUntilNothingNew(accounts, listName, request, updateProgress) {
+  let sizeBeforeLoad;
   do {
-    sizeBeforePass = accounts.size;
-    await addEveryPage(accounts, listName, request, updateProgress);
-  } while (accounts.size < total && accounts.size > sizeBeforePass);
-  return accounts;
+    sizeBeforeLoad = accounts.size;
+    await addEveryPage(accounts, listName, {}, request, updateProgress);
+  } while (accounts.size > sizeBeforeLoad);
 }
 
-async function addEveryPage(accounts, listName, request, updateProgress) {
+async function addEveryPage(accounts, listName, options, request, updateProgress) {
   let cursor;
   do {
-    const query = new URLSearchParams({ count: ACCOUNTS_PER_PAGE });
+    const query = new URLSearchParams({ count: ACCOUNTS_PER_PAGE, ...options });
     if (cursor) query.set("max_id", cursor);
-    const page = await request(`friendships/{ownId}/${listName}/?${query}`);
+    const { users, next_max_id: nextCursor } = await request(`friendships/{ownId}/${listName}/?${query}`);
 
-    if (!page.users?.every(({ pk, username }) => pk && username)) {
+    if (!users?.every((user) => idOf(user) && user.username)) {
       throw new Error(`Instagram sent an unreadable page of ${listName}. The extension may need an update.`);
     }
-    if (page.next_max_id && page.next_max_id === cursor) {
+    if (nextCursor && nextCursor === cursor) {
       throw new Error(`Instagram repeated the same page of ${listName}. Try again.`);
     }
-    page.users.forEach(({ pk, username }) => accounts.set(String(pk), username));
-    cursor = page.next_max_id;
+    users.forEach((user) => accounts.set(idOf(user), user.username));
+    cursor = nextCursor;
     await updateProgress({ [listName]: accounts.size });
   } while (cursor);
 }
 
-async function addFollowedAccountsMissingFromList(following, followers, request) {
-  const ids = [...followers.keys()].filter((id) => !following.has(id));
-  for (let start = 0; start < ids.length; start += ACCOUNTS_PER_CHECK) {
-    const batch = ids.slice(start, start + ACCOUNTS_PER_CHECK);
-    const { friendship_statuses: statuses } = await request("friendships/show_many/", { user_ids: batch.join() });
-    batch
-      .filter((id) => statuses[id]?.following)
-      .forEach((id) => following.set(id, followers.get(id)));
-  }
+function idOf({ pk, pk_id }) {
+  return String(pk ?? pk_id ?? "");
 }
 
-async function requestWithRetries(tabId, path, form, updateProgress) {
+async function requestWithRetries(tabId, path, updateProgress) {
   for (const waitSeconds of [...RATE_LIMIT_WAITS_SECONDS, null]) {
     await sleep(PAUSE_BETWEEN_REQUESTS_MS);
-    const { status, body, error } = await requestFromTab(tabId, path, form);
+    const { status, body, error } = await requestFromTab(tabId, path);
     if (error) throw new Error(error);
     if (status === 200) return body;
     if (status !== 429) {
@@ -135,22 +115,20 @@ function sleep(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
-async function requestFromTab(tabId, path, form) {
+async function requestFromTab(tabId, path) {
   const [injection] = await chrome.scripting
-    .executeScript({ target: { tabId }, func: fetchAsInstagram, args: [path, form] })
+    .executeScript({ target: { tabId }, func: fetchAsInstagram, args: [path] })
     .catch(() => []);
   return injection?.result ?? { error: "The Instagram tab was closed or reloaded. Try again." };
 }
 
-async function fetchAsInstagram(path, form) {
+async function fetchAsInstagram(path) {
   const readCookie = (name) => document.cookie.match(`(?:^|; )${name}=([^;]+)`)?.[1];
   const ownId = readCookie("ds_user_id");
   if (!ownId) return { error: "Log in to Instagram in this tab, then try again." };
 
   try {
     const response = await fetch(`/api/v1/${path.replace("{ownId}", ownId)}`, {
-      method: form ? "POST" : "GET",
-      body: form && new URLSearchParams(form),
       headers: {
         "X-IG-App-ID": "936619743392459",
         "X-CSRFToken": readCookie("csrftoken"),

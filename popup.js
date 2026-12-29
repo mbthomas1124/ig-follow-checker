@@ -1,5 +1,5 @@
-const [scanButton, progressBar, statusText, warningText, results, filterInput] =
-  ["scan", "progress", "status", "warning", "results", "filter"].map((id) => document.getElementById(id));
+const [scanButton, progressBar, statusText, results, filterInput] =
+  ["scan", "progress", "status", "results", "filter"].map((id) => document.getElementById(id));
 
 let scan;
 
@@ -18,7 +18,6 @@ function render(newScan) {
   scan = newScan;
   progressBar.hidden = scan?.status !== "running";
   results.hidden = scan?.status !== "done";
-  warningText.hidden = !scan?.unlisted;
 
   switch (scan?.status) {
     case "running":
@@ -29,7 +28,6 @@ function render(newScan) {
       break;
     case "done":
       showStatus(describeSummary());
-      warningText.textContent = describeUnlisted();
       renderResults();
       break;
     default:
@@ -46,10 +44,6 @@ function describeProgress() {
 function describeSummary() {
   const time = new Date(scan.finishedAt).toLocaleTimeString([], { timeStyle: "short" });
   return `${scan.following} following · ${scan.followers} followers · checked at ${time}`;
-}
-
-function describeUnlisted() {
-  return `Instagram counts ${scan.unlisted} more than it lists, usually deactivated accounts. Names possibly wrong or missing: up to ${scan.unlisted}.`;
 }
 
 function showStatus(text, isError = false) {
