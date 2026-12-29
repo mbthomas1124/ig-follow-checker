@@ -1,6 +1,6 @@
 const INSTAGRAM_URL = "https://www.instagram.com/";
 const ACCOUNTS_PER_PAGE = 200;
-const PAUSE_BETWEEN_REQUESTS_MS = 600;
+const PAUSE_BETWEEN_REQUESTS_MS = 200;
 const RATE_LIMIT_WAITS_SECONDS = [30, 60, 120];
 
 let scanning = false;
